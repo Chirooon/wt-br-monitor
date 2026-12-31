@@ -1,0 +1,17 @@
+build/
+dist/
+*.spec
+__pycache__/
+*.pyc
+*.exe
+*.log
+*.tmp
+*-diagnostics.json
+voice-settings.json
+voice-last-nickname.json
+duck-session-*
+.venv/
+verification.json
+
+*-verification.json
+
