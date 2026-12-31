@@ -8,6 +8,8 @@ Download **WT-BR-Monitor-1.0.0-Setup.exe** from [Releases](https://github.com/Ch
 
 ![Settings preview](docs/settings.png)
 
+![Installer voice selection](docs/installer.png)
+
 ## How to use
 
 1. Start War Thunder in borderless/windowed mode and enter Air RB.
@@ -28,4 +30,5 @@ The app does not read or write game memory, inject code, simulate input, read hi
 Windows x64, Python 3.12. Install dependencies with python -m pip install -r requirements.txt; run python launcher.py. Use build.ps1 to build the portable Windows application and, if NSIS is installed, its installer. Shared Qt libraries are replaceable; see THIRD-PARTY-NOTICES.md for license and source information. Third-party components retain their own licenses.
 
 Aircraft ratings are factual values from the [official aircraft list](https://wiki.warthunder.com/aviation?v=l), snapshot 2026-12-31. See [matchmaking](https://wiki.warthunder.com/mechanics/matchmaking). The original icon is independent of Gaijin branding. War Thunder is a trademark of its owner.
+
 
