@@ -10,12 +10,67 @@ VALID={f'{i/3:.1f}':i for i in range(3,47)}
 def br_tick(x):
     return VALID.get(str(x).strip().replace(',','.'))
 def br_str(t):return f'{t/3:.1f}'
-def bracket(own,observed):
-    if own is None:return None
-    allbr={own,*observed}
-    lo=max(allbr);hi=min(allbr)+3
+# Official Air RB uses one BR step = one third, with a maximum
+# 3-step spread and at most four players at the match's top BR per team.
+# The dated official aircraft catalog currently extends to 15.3.
+AIR_RB_CEILING=max(VALID.values())
+TOP_PLAYERS_PER_TEAM=4
+
+def bracket(own,observed,confirmed_counts=None):
+    """Bounds on match maximum, not the team's average.
+
+    observed is one rating per verified scoreboard row (including duplicates).
+    Do not add our own rating to the top-player count: our row may already
+    be in the board. The known own rating still constrains the range.
+    confirmed_counts, when provided, limits the top count to simultaneous
+    verified detections repeated in two distinct frames.
+    """
+    if own not in VALID.values():return None
+    ratings=list(observed)
+    if any(t not in VALID.values() for t in ratings):return None
+    lo=max([own,*ratings])
+    hi=min(min([own,*ratings])+3,AIR_RB_CEILING)
     if hi<lo:return None
+    counts=Counter(ratings)
+    top_count=counts[lo]
+    if confirmed_counts is not None:
+        top_count=min(top_count,confirmed_counts.get(lo,0))
+    # More than four at a candidate top excludes that candidate. Do not
+    # infer an impossible BR past the catalog ceiling. If readings conflict
+    # with a forced non-ceiling bracket, abstain rather than guess.
+    if top_count>TOP_PLAYERS_PER_TEAM and lo!=AIR_RB_CEILING:
+        lo+=1
+        if lo>hi:return None
     return lo,hi
+
+def simultaneous_counts(snapshots,trusted):
+    """Require five distinct same-team rows in two separate captures.
+
+    A changing scoreboard can move a vehicle between vertical anchors.
+    Counting a union of several snapshots could then count it twice.
+    Inferred ambiguous ratings are not independent direct proof.
+    """
+    per_frame=[]
+    for frame in snapshots:
+        used=set();counts=Counter()
+        for kind,tick,anchor,_ in frame:
+            if kind!="fixed" or tick is None:continue
+            side,y,h=anchor
+            candidates=[]
+            for idx,(tk,tt,ta,_) in enumerate(trusted):
+                if idx in used or tk!="fixed" or tt!=tick or ta[0]!=side:continue
+                dist=abs(ta[1]-y)
+                if dist<=max(6,min(11,min(ta[2],h)*.55)):candidates.append((dist,idx))
+            if candidates:
+                _,idx=min(candidates)
+                used.add(idx);counts[(side,tick)]+=1
+        per_frame.append(counts)
+    result=Counter()
+    for side,tick in set().union(*(set(f) for f in per_frame)):
+        amounts=sorted((f[(side,tick)] for f in per_frame),reverse=True)
+        if len(amounts)>=2:result[tick]=max(result[tick],amounts[1])
+    return result
+
 def classify(own,bounds):
     if bounds is None:return 'CHECK BR'
     lo,hi=bounds
@@ -23,7 +78,7 @@ def classify(own,bounds):
     if lo>own:return 'AT LEAST +'+br_str(lo-own)
     return 'RANGE NOT CONFIRMED'
 def tier_text(own,bounds):
-    if bounds is None:return "CHECK BR"
+    if bounds is None:return "TIER UNKNOWN"
     lo,hi=bounds
     d1=lo-own;d2=hi-own
     if d1==d2:
@@ -56,16 +111,16 @@ def consensus_board(snapshots,own,catalog):
                 if possibilities:options.append((possibilities,v))
         if len(options)>=2 and len({x[0] for x in options})==1 and not any(v[0]=="custom" for v in votes.values()):
             ambiguous.append(options[0])
-    bounds=bracket(own,{v[1] for v in trusted})
+    bounds=bracket(own,[v[1] for v in trusted],simultaneous_counts(snapshots,trusted))
     if own is None:return trusted,max(count,len(trusted))
-    if bounds is None:return [],count
+    if bounds is None:return trusted,max(count,len(trusted))
     lo,hi=bounds
     inferred=[]
     for ticks,v in ambiguous:
         legal={t for t in ticks if lo-3<=t<=hi}
         if len(legal)==1:inferred.append(("fixed",next(iter(legal)),v[2],v[3]))
     allrows=trusted+inferred
-    if bracket(own,{v[1] for v in allrows}) is not None:trusted=allrows
+    if bracket(own,[v[1] for v in allrows],simultaneous_counts(snapshots,trusted)) is not None:trusted=allrows
     return trusted,max(count,len(trusted))
 
 def voice_key(own,bounds,has_rows=True):
@@ -178,6 +233,30 @@ def selftest():
     rows.add((0,100,20),36);rows.add((0,102,20),36)
     rows.add((0,132,20),36);rows.add((0,164,20),39)
     assert rows.values()==[36,36,39] and abs(rows.average()-12.33333333)<1e-6
+    # Match-specific evidence: preserve duplicate aircraft and enforce 4 top players.
+    assert bracket(38,[38]*4+[36])==(38,39)
+    assert bracket(38,[38]*5+[36])==(39,39)
+    assert bracket(38,[39]*5+[37])==(40,40)
+    assert bracket(38,[40]*5+[38])==(41,41)
+    assert bracket(38,[38]*5+[36],{38:4})==(38,39)
+    assert bracket(38,[41]*5) is None
+    assert bracket(45,[46])==(46,46)
+    assert bracket(46,[46]*5)==(46,46)
+    assert bracket(38,[35,41]) is None
+    assert bracket(38,[None]) is None
+    assert bracket(None,[38]) is None
+    # Five observations need to be simultaneous and repeat across frames.
+    direct=[("fixed",38,(0,100+i*30,20),"fixture") for i in range(5)]
+    assert simultaneous_counts([direct,direct],direct)[38]==5
+    assert simultaneous_counts([direct,direct[:4]],direct)[38]==4
+    shifted=[("fixed",38,(0,100+(i+1)*30,20),"fixture") for i in range(4)]
+    assert simultaneous_counts([direct[:4],shifted],direct)[38]==4
+    other_side=[("fixed",38,(1,100+i*30,20),"fixture") for i in range(4)]
+    assert simultaneous_counts([direct[:4]+other_side]*2,direct+other_side)[38]==4
+    assert voice_key(38,bracket(38,[38]*5+[36]))=="up03"
+    assert voice_key(38,bracket(38,[39]*5+[37]))=="up07"
+    assert voice_key(38,bracket(38,[40]*5+[38]))=="up10"
+    assert voice_key(38,bracket(38,[41]*5))=="unknown"
     print('PASS: strict BR OCR parsing, thirds-step matchmaking, partial vs proven uptier/downtier, inconsistent observation rejection')
 if '--selftest' in sys.argv:
     selftest();sys.exit()
@@ -485,7 +564,7 @@ class Monitor(QWidget):
         r=QHBoxLayout();reset=QPushButton("Reset match");reset.clicked.connect(self.reset);r.addWidget(reset)
         cv.addLayout(r)
         close=QPushButton("Hide settings");close.clicked.connect(lambda:self.settings(False));cv.addWidget(close);self.v.addWidget(self.controls);self.controls.hide()
-        self.observed=set();self.rows=RowRatings();self.row_sweep=0;self.epoch=0;self.own_next=False;self.last_telemetry=0.;self.generation=None;self.invalid_since=None;self.sweep=Sweep();self.sweep.start();self.telex=concurrent.futures.ThreadPoolExecutor(max_workers=1);self.tjob=None;self.scan_count=0;self.read_count=0;self.settings_open=False;self.has_result=False;self.has_scanned=False;self.ui_sweep=0;self.spoken_sweep=0;self.debug_until=0.;self.sweep_reads=0;self.board_skipped=0;self.best_board=[];self.board_frames=[];self.board_seen=0
+        self.observed=[];self.rows=RowRatings();self.row_sweep=0;self.epoch=0;self.own_next=False;self.last_telemetry=0.;self.generation=None;self.invalid_since=None;self.sweep=Sweep();self.sweep.start();self.telex=concurrent.futures.ThreadPoolExecutor(max_workers=1);self.tjob=None;self.scan_count=0;self.read_count=0;self.settings_open=False;self.has_result=False;self.has_scanned=False;self.ui_sweep=0;self.spoken_sweep=0;self.debug_until=0.;self.sweep_reads=0;self.board_skipped=0;self.best_board=[];self.board_frames=[];self.board_seen=0
         self.catalog=Catalog();self.own_type=None;self.own_br=None;self.own_reliable=False;self.last_telemetry_ok=0.
         self.tray=QSystemTrayIcon(QIcon(str(ROOT/"app.ico")),self)
         self.tray.setToolTip("WT BR Monitor | "+PROFILES[self.voice.currentData()][0])
@@ -548,7 +627,7 @@ class Monitor(QWidget):
         if self.board_frames:
             self.best_board,self.board_seen=consensus_board(self.board_frames,self.own_br,self.catalog)
             self.board_skipped=max(0,self.board_seen-len(self.best_board))
-            self.observed={v[1] for v in self.best_board}
+            self.observed=[v[1] for v in self.best_board]
         self.update_result()
     def clear_own(self):
         self.own_type=None;self.own_br=None;self.own_reliable=False
@@ -558,7 +637,7 @@ class Monitor(QWidget):
         self.result_popup.hide()
         if not self.settings_open:self.hide()
     def update_result(self):
-        own=self.own_br;b=bracket(own,self.observed)
+        own=self.own_br;b=bracket(own,self.observed,simultaneous_counts(self.board_frames,self.best_board))
         self.has_result=bool(self.observed)
         self.big.setText("OWN BR UNAVAILABLE" if not self.own_reliable and self.has_scanned else tier_text(own,b) if self.has_result else "TIER UNKNOWN" if self.has_scanned else "WAITING")
         color="#f0b18c" if b and own is not None and b[0]>own else "#acd0b4" if b and b[0]==b[1]==own else "#e3e3df"
@@ -573,7 +652,7 @@ class Monitor(QWidget):
         count_text=f"{count}/{self.board_seen} verified"
         if self.board_skipped:count_text+=f"  |  {self.board_skipped} skipped"
         if avg is not None:count_text+=f"  |  Avg {avg:.2f}"
-        bounds_text="-" if b is None or not self.has_result else (br_str(b[0]) if b[0]==b[1] else f"{br_str(b[0])}-{br_str(b[1])}")
+        bounds_text="Inconsistent" if b is None and self.has_result and own is not None else "-" if b is None or not self.has_result else (br_str(b[0]) if b[0]==b[1] else f"{br_str(b[0])}-{br_str(b[1])}")
         own_text=br_str(own) if own is not None else "Unknown"
         details=f"Your BR {own_text}  |  Match max {bounds_text}"
         self.seen.setText(count_text);self.debug.setText(details)
@@ -617,7 +696,7 @@ class Monitor(QWidget):
                     self.board_frames=self.board_frames[-8:]
                     self.best_board,self.board_seen=consensus_board(self.board_frames,self.own_br,self.catalog)
                     self.board_skipped=max(0,self.board_seen-len(self.best_board))
-                    self.observed={v[1] for v in self.best_board}
+                    self.observed=[v[1] for v in self.best_board]
                     self.update_result()
                 continue
             if reason.endswith("error"):self.status.setText("Scanner error: "+reason)
@@ -634,7 +713,7 @@ class Monitor(QWidget):
         # Announce exactly once after each deliberate held-Tab sweep.
         if self.has_scanned and self.ui_sweep>self.spoken_sweep and not self.sweep.active and pending==0:
             self.spoken_sweep=self.ui_sweep
-            key=voice_key(self.own_br,bracket(self.own_br,self.observed),self.own_reliable and any(v[0]=="fixed" for v in self.best_board))
+            key=voice_key(self.own_br,bracket(self.own_br,self.observed,simultaneous_counts(self.board_frames,self.best_board)),self.own_reliable and any(v[0]=="fixed" for v in self.best_board))
             try:speak_tier(key)
             except Exception:self.status.setText("Voice playback unavailable")
             self.debug_until=time.monotonic()+5.

@@ -1,14 +1,14 @@
 Unicode true
 Name "WT BR Monitor"
-OutFile "dist\WT-BR-Monitor-1.0.0-Setup.exe"
+OutFile "dist\WT-BR-Monitor-1.0.1-Setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\WT BR Monitor"
 RequestExecutionLevel user
 Icon "app.ico"
 UninstallIcon "app.ico"
-VIProductVersion "1.0.0.0"
+VIProductVersion "1.0.1.0"
 VIAddVersionKey "ProductName" "WT BR Monitor"
 VIAddVersionKey "FileDescription" "WT BR Monitor Setup"
-VIAddVersionKey "FileVersion" "1.0.0"
+VIAddVersionKey "FileVersion" "1.0.1"
 VIAddVersionKey "LegalCopyright" "WT BR Monitor contributors"
 !include "MUI2.nsh"
 !include "nsDialogs.nsh"
@@ -164,7 +164,7 @@ Section "Install"
   CreateShortcut "$SMPROGRAMS\WT BR Monitor\WT BR Monitor.lnk" "$INSTDIR\WTBRMonitor.exe"
   CreateShortcut "$SMPROGRAMS\WT BR Monitor\Uninstall.lnk" "$INSTDIR\Uninstall.exe"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\WTBRMonitor" "DisplayName" "WT BR Monitor"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\WTBRMonitor" "DisplayVersion" "1.0.0"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\WTBRMonitor" "DisplayVersion" "1.0.1"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\WTBRMonitor" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\WTBRMonitor" "DisplayIcon" "$INSTDIR\WTBRMonitor.exe"
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\WTBRMonitor" "NoModify" 1
