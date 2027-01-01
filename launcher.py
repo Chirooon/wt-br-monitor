@@ -21,6 +21,11 @@ def run():
             app=QApplication([])
             with contextlib.redirect_stdout(io.StringIO()):b.selftest()
             cat=b.Catalog();assert len(cat.by_id)>1000
+            assert cat.possible_ratings("A-IOA")==cat.possible_ratings("A-10A")
+            assert cat.possible_ratings("Spitfire LF...")
+            from range_solver import solve
+            ev=[(0,frozenset((37,)),frozenset((0,1)),"fixed"),(0,frozenset((40,)),frozenset((0,1)),"fixed")]
+            assert solve({38},ev)==([(38,40)],"normal")
             for profile in PROFILES:
                 for key in KEYS:
                     _,p=select_voice(key,profile=profile,engine="natural")

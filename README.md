@@ -1,34 +1,51 @@
 # WT BR Monitor
 
-An unofficial local Windows companion for War Thunder Air Realistic Battles. Hold Tab for about two seconds to read visible aircraft names on the scoreboard, estimate the match BR range, and hear a short English callout.
+A little Windows tool for Air RB players who would rather fly than calculate their uptier.
+
+You can work out the match BR yourself by checking aircraft on the scoreboard. It's not exactly rocket science. I just wanted a way to hold Tab, get the answer, and get on with the match.
 
 ## Download
 
-Download **WT-BR-Monitor-1.0.1-Setup.exe** from [Releases](https://github.com/Chirooon/wt-br-monitor/releases). Run the per-user installer, listen to and choose your preferred voice, then open WT BR Monitor from the Start menu. No Python installation or administrator privileges required. The installer is unsigned; verify the SHA-256 checksum provided in the release before running.
+[Download WT BR Monitor 1.1.0 for Windows](https://github.com/Chirooon/wt-br-monitor/releases/latest)
 
-![Settings preview](docs/settings.png)
+Grab the setup EXE, pick a voice and you're good to go. No Python installation or admin rights needed. The installer is unsigned; the release includes a SHA-256 checksum so you can verify the file.
 
-![Installer voice selection](docs/installer.png)
+![Settings](docs/settings.png)
 
-## How to use
+![Choose a voice](docs/installer.png)
 
-1. Start War Thunder in borderless/windowed mode and enter Air RB.
-2. Open WT BR Monitor; choose a voice and where results appear (second monitor, in-game overlay, or hidden).
-3. Hold Tab with the visible scoreboard for roughly two seconds; release it to hear the estimate.
-4. Double-click the tray icon for settings. Right-click it to quit.
+## How it works
 
-Five locally stored synthetic voice styles, a scanning bar, a brief result card, and smoothly restored audio ducking. No hover interaction or automatic game controls.
+1. Open War Thunder in borderless or windowed mode and join an Air RB match.
+2. Start WT BR Monitor. It runs quietly in the tray.
+3. Hold Tab for about two seconds, then let go. You'll hear the result and, if enabled, see a small result card.
 
-## Accuracy and privacy
+![Sample result card](docs/result.png)
 
-The app reads the visible friendly scoreboard only while you hold Tab and uses localhost:8111 to identify your own aircraft. Air RB has a maximum 1.0 BR spread and normally at most four top-BR players on each team. The app preserves duplicate aircraft rows and requires the same top-BR count in two individual captures before ruling out a bracket. The own aircraft and catalog ceiling constrain possible match maxima. It does not assume the highest aircraft on the friendly team is necessarily the overall match maximum. When evidence cannot establish an exact tier, the app announces a lower bound or reports unknown. Custom/loadout-dependent BRs and ambiguous reads are skipped. Requires Windows OCR and a readable scoreboard; the bundled catalog may need updating as the game changes. The team average is diagnostic, not the matchmaking rule.
+Double-click the tray icon to change your voice or result display. You can use the second monitor, a small overlay, or just the voice. The installer includes previews of all five voices, from a radio copilot to a very reassuring ASMR voice for when the matchmaker isn't on your side.
 
-The app does not read or write game memory, inject code, simulate input, read hidden contacts, or upload screenshots. Screen images are processed transiently in memory using Windows OCR. It stores preferences and numeric scan diagnostics locally. The tool is unofficial, not endorsed by Gaijin, and no guarantee of anti-cheat approval is made. Check current game rules before using any overlay.
+## What changed in 1.1.0
 
-## Build from source
+- Faster and more reliable scoreboard reading, especially with cropped names, dim text and special aircraft icons.
+- Custom/loadout-dependent BRs and ambiguous aircraft variants now contribute possible rating ranges instead of being thrown away.
+- The scanner waits until the captured frames are processed before speaking.
+- A clearer result card shows how many aircraft were used, the observed highest BR and the possible match ceiling.
+- Launches in the background. Updates preserve your existing settings.
 
-Windows x64, Python 3.12. Install dependencies with python -m pip install -r requirements.txt; run python launcher.py. Run python test_matchmaking.py for the deterministic solver regression suite. Use build.ps1 to build the portable Windows application and, if NSIS is installed, its installer. Shared Qt libraries are replaceable; see THIRD-PARTY-NOTICES.md for license and source information. Third-party components retain their own licenses.
+## A quick note on accuracy
 
-Aircraft ratings are factual values from the [official aircraft list](https://wiki.warthunder.com/aviation?v=l), snapshot 2026-12-31. See [matchmaking](https://wiki.warthunder.com/mechanics/matchmaking). The original icon is independent of Gaijin branding. War Thunder is a trademark of its owner.
+Air RB normally has a 1.0 BR spread. The match ceiling, not the team average, determines your uptier. For example, 12.7 in a 13.3 match is a +0.7 uptier.
 
+The tool reads visible friendly aircraft names and gets your own aircraft type from the game's local 8111 interface. It does not get the actual lobby BR directly. Some aircraft have multiple possible BRs and the other team may contain an aircraft you haven't seen. If the evidence only proves a range, it says so rather than making up an exact result. Poorly readable text can still cause missed rows.
 
+The revised scanner recognized all 16 rows in a local test fixture and in one live scan, with no skipped rows. The match solver passed 30,000 simulated normal matchups. Neither means every live scan will be perfect.
+
+No game memory access, client modification, simulated game inputs, hidden contacts, or screenshot uploads. Screen images are processed transiently in memory using Windows OCR. Preferences and numeric diagnostics stay on your PC. This is an unofficial community project, not endorsed by Gaijin; there is no guarantee of anti-cheat approval. Check the current game rules before using an overlay.
+
+## Source
+
+Windows x64, Python 3.12. Install dependencies with `python -m pip install -r requirements.txt`, then run `python launcher.py`. Use `python test_matchmaking.py` and `python test_reliability.py` to run the regression tests. `build.ps1` builds the portable app and, if NSIS is installed, the installer. See [Third-party notices](THIRD-PARTY-NOTICES.md) for licenses and source information. Shared Qt libraries are replaceable.
+
+Aircraft BRs and custom ranges come from the [official aircraft list](https://wiki.warthunder.com/aviation?v=l), snapshot January 1, 2027. See also [matchmaking](https://wiki.warthunder.com/mechanics/matchmaking). War Thunder is a trademark of its owner.
+
+I also made [TarmacWT](https://github.com/Chirooon/wt-skin-studio), a free skin manager for War Thunder.

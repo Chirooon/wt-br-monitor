@@ -82,14 +82,15 @@ def tier_text(own,bounds):
     lo,hi=bounds
     d1=lo-own;d2=hi-own
     if d1==d2:
-        label="DOWNTIER" if d1==0 else "UPTIER"
+        label="FULL DOWNTIER" if d1==0 else "UPTIER"
         return f"{label} (+{br_str(d1)} BR)"
     if d1>0:return f"UPTIER (+{br_str(d1)}–{br_str(d2)} BR)"
-    return f"TIER UNKNOWN (+0.0–{br_str(d2)} BR)"
+    return f"POSSIBLE +0.0–{br_str(d2)} BR"
 
-def consensus_board(snapshots,own,catalog):
+def consensus_board(snapshots,own,catalog,details=False):
+    """Consensus plus reason counts, without storing player names or screenshots."""
     count=max(map(len,snapshots),default=0)
-    if len(snapshots)<2:return [],count
+    reference=max(range(len(snapshots)),key=lambda i:(len(snapshots[i]),i),default=-1)
     groups=[]
     for frame,board in enumerate(snapshots):
         for kind,tick,anchor,name in board:
@@ -98,30 +99,48 @@ def consensus_board(snapshots,own,catalog):
             if matches:g=min(matches,key=lambda g:abs(g[1]-y))
             else:g=[side,y,h,{}];groups.append(g)
             g[3][frame]=(kind,tick,anchor,name)
-    trusted=[];ambiguous=[]
-    for _,_,_,votes in groups:
+    trusted=[];ambiguous=[];excluded={}
+    for i,(_,_,_,votes) in enumerate(groups):
         fixed=[v for v in votes.values() if v[0]=="fixed"]
-        if len(fixed)>=2 and len({v[1] for v in fixed})==1 and not any(v[0]=="custom" for v in votes.values()):
-            trusted.append(fixed[0]);continue
-        if fixed:continue # Conflicting or one-off reads are never promoted.
+        custom=[v for v in votes.values() if v[0]=="custom"]
+        unclear=[v for v in votes.values() if v[0]=="ambiguous"]
+        if custom:
+            excluded[i]="conflict" if fixed else "custom";continue
+        if fixed:
+            ticks={v[1] for v in fixed}
+            if len(ticks)>1:
+                excluded[i]="conflict";continue
+            if len(fixed)>=2:
+                tick=fixed[0][1]
+                incompatible=any(catalog.possible_fixed(v[3]) and tick not in catalog.possible_fixed(v[3]) for v in unclear)
+                if not incompatible:trusted.append(fixed[0]);continue
+                excluded[i]="conflict";continue
+            excluded[i]="unconfirmed";continue
         options=[]
-        for v in votes.values():
-            if v[0]=="ambiguous":
-                possibilities=frozenset(catalog.possible_fixed(v[3]))
-                if possibilities:options.append((possibilities,v))
-        if len(options)>=2 and len({x[0] for x in options})==1 and not any(v[0]=="custom" for v in votes.values()):
-            ambiguous.append(options[0])
+        for v in unclear:
+            possibilities=frozenset(catalog.possible_fixed(v[3]))
+            if possibilities:options.append((possibilities,v))
+        if len(options)>=2 and len({x[0] for x in options})==1:
+            ambiguous.append((i,*options[0]))
+        excluded[i]="ambiguous" if unclear else "unreadable"
     bounds=bracket(own,[v[1] for v in trusted],simultaneous_counts(snapshots,trusted))
-    if own is None:return trusted,max(count,len(trusted))
-    if bounds is None:return trusted,max(count,len(trusted))
-    lo,hi=bounds
-    inferred=[]
-    for ticks,v in ambiguous:
-        legal={t for t in ticks if lo-3<=t<=hi}
-        if len(legal)==1:inferred.append(("fixed",next(iter(legal)),v[2],v[3]))
-    allrows=trusted+inferred
-    if bracket(own,[v[1] for v in allrows],simultaneous_counts(snapshots,trusted)) is not None:trusted=allrows
-    return trusted,max(count,len(trusted))
+    if own is not None and bounds is not None:
+        lo,hi=bounds
+        inferred=[]
+        for i,ticks,v in ambiguous:
+            legal={t for t in ticks if lo-3<=t<=hi}
+            if len(legal)==1:inferred.append((i,("fixed",next(iter(legal)),v[2],v[3])))
+        allrows=trusted+[v for _,v in inferred]
+        if bracket(own,[v[1] for v in allrows],simultaneous_counts(snapshots,trusted)) is not None:
+            trusted=allrows
+            for i,_ in inferred:excluded.pop(i,None)
+    seen=max(count,len(trusted))
+    if not details:return trusted,seen
+    skipped=max(0,seen-len(trusted))
+    ordered=sorted(excluded,key=lambda i:(reference in groups[i][3],len(groups[i][3])),reverse=True)
+    reasons=Counter(excluded[i] for i in ordered[:skipped])
+    if sum(reasons.values())<skipped:reasons["unreadable"]+=skipped-sum(reasons.values())
+    return trusted,seen,dict(reasons)
 
 def voice_key(own,bounds,has_rows=True):
     if not has_rows or not bounds:return "unknown"
@@ -129,6 +148,7 @@ def voice_key(own,bounds,has_rows=True):
     d1=lo-own;d2=hi-own
     if d1==d2:return {0:"down",1:"up03",2:"up07",3:"up10"}.get(d1,"unknown")
     if d1>0:return {1:"min03",2:"min07"}.get(d1,"unknown")
+    if d1==0:return {1:"range03",2:"range07",3:"range10"}.get(d2,"unknown")
     return "unknown"
 
 _speech_process=None
@@ -222,11 +242,11 @@ def selftest():
     assert classify(38,(41,41))=='FULL UPTIER'
     assert classify(38,(38,38))=='FULL DOWNTIER'
     assert tier_text(36,(39,39))=="UPTIER (+1.0 BR)"
-    assert tier_text(38,(38,38))=="DOWNTIER (+0.0 BR)"
+    assert tier_text(38,(38,38))=="FULL DOWNTIER (+0.0 BR)"
     assert voice_key(38,(40,40))=="up07"
     assert voice_key(38,(38,38))=="down"
     assert voice_key(38,(39,41))=="min03"
-    assert voice_key(38,(38,41))=="unknown"
+    assert voice_key(38,(38,41))=="range10"
     assert voice_key(38,(40,40),False)=="unknown"
     assert tier_text(38,(40,40))=="UPTIER (+0.7 BR)"
     rows=RowRatings()
@@ -264,8 +284,9 @@ from PySide6.QtCore import Qt,QTimer,QPoint,QRectF
 from PySide6.QtGui import QFont,QPainter,QColor,QIcon
 from PySide6.QtWidgets import QApplication,QWidget,QLabel,QPushButton,QComboBox,QVBoxLayout,QHBoxLayout,QSystemTrayIcon,QMenu,QStyle
 import urllib.request,mss
-from PIL import Image,ImageOps
+from PIL import Image,ImageOps,ImageFilter
 from board_catalog import Catalog
+from range_solver import stable_evidence,solve,constrained_observed_max,rating_diagnostics,bounds as range_bounds
 from voice_profiles import PROFILES,ENGINES,DISPLAYS,load_profile,save_profile,load_engine,save_engine,load_display,save_display
 u=ctypes.windll.user32;k=ctypes.windll.kernel32
 u.GetForegroundWindow.restype=wintypes.HWND
@@ -289,10 +310,10 @@ def game_bounds():
         if not ('war thunder' in path.value.lower() or 'warthunder' in path.value.lower()):return None
     finally:k.CloseHandle(handle)
     r=wintypes.RECT();a=wintypes.POINT(0,0);p=wintypes.POINT()
-    if not u.GetClientRect(hwnd,ctypes.byref(r)) or not u.ClientToScreen(hwnd,ctypes.byref(a)) or not u.GetCursorPos(ctypes.byref(p)):return None
+    if not u.GetClientRect(hwnd,ctypes.byref(r)) or not u.ClientToScreen(hwnd,ctypes.byref(a)):return None
+    u.GetCursorPos(ctypes.byref(p))
     if r.right<800 or r.bottom<480:return None
     x,y,w,h=a.x,a.y,r.right,r.bottom
-    if not(x<=p.x<x+w and y<=p.y<y+h):return None
     return (hwnd,x,y,w,h,p.x,p.y)
 class OCR:
     def __init__(self):self.p=None;self.catalog=Catalog()
@@ -320,23 +341,29 @@ class OCR:
         w,h=gray.size
         # Team names occupy the center sides of the scoreboard; aircraft
         # names are in the separate, left/right mirrored vehicle column.
-        l,r=(.06,.48) if side==0 else (.52,.94)
-        top,bottom=.14,.90
+        variant=gray.info.get("ocr_variant",0)%3
+        # Alternate broad discovery with focused reads, preventing distant
+        # scores and player-name text from reducing OCR segmentation quality.
+        l,r=((.06,.48) if variant==0 else (.115,.36)) if side==0 else ((.52,.94) if variant==0 else (.64,.885))
+        top,bottom=(.10,.95) if variant==0 else (.14,.90)
         crop=gray.crop((round(w*l),round(h*top),round(w*r),round(h*bottom)))
-        crop=ImageOps.autocontrast(crop)
+        crop=ImageOps.autocontrast(crop,cutoff=.5 if variant in (1,2) else 0)
+        if variant in (1,2):
+            # Lift faint/dead-player text without a second OCR pass.
+            crop=crop.point([round(255*(v/255)**.72) for v in range(256)])
         scale=min(3,3800/max(crop.size))
         if scale>1:crop=crop.resize(tuple(round(d*scale) for d in crop.size),Image.Resampling.BICUBIC)
+        if variant==2:crop=crop.filter(ImageFilter.UnsharpMask(radius=1,percent=35,threshold=5))
         b=io.BytesIO();crop.save(b,format="PNG",compress_level=1)
         self.warm();self.p.stdin.write(b"board|"+base64.b64encode(b.getvalue())+b"\n");self.p.stdin.flush()
         result=json.loads(self.p.stdout.readline().decode("utf-8-sig"))
         if "error" in result:raise RuntimeError("Board OCR unavailable")
         boxes=result.get("boxes",[])
         found=self.catalog.extract_wide(boxes,crop.width,crop.height,top,bottom-top,side,l,r-l)
-        # Record only scanner diagnostics, never screenshots, nicknames or OCR text.
-        try:
-            stats={"time":time.time(),"ocr_words":len(boxes),"matched_rows":len(found),"fixed":sum(x[0]=="fixed" for x in found),"skipped":sum(x[0]!="fixed" for x in found),"side":side}
-            (STATE/"board-diagnostics.json").write_text(json.dumps(stats),encoding="utf-8")
-        except OSError:pass
+        # Keep aggregate, non-identifying statistics in RAM until the sweep
+        # completes. Individual OCR workers no longer race to write a file.
+        stats={"time":time.time(),"ocr_words":len(boxes),"matched_rows":sum(x[0]!="unknown" for x in found),"detected_rows":len(found),"fixed":sum(x[0]=="fixed" for x in found),"side":side}
+        stats.update(self.catalog.last_extract_stats);stats["variant"]=variant;self.last_stats=stats
         return found
     def close(self):
         if self.p is not None:
@@ -350,7 +377,7 @@ class Sweep:
     # Capture independently of OCR. Buffer brief cards in RAM, even if the
     # pointer has already moved or Tab has been released before OCR finishes.
     def __init__(self,workers=3):
-        self.frames=queue.Queue(maxsize=64)
+        self.frames=queue.Queue(maxsize=12)
         self.results=queue.Queue()
         self.stop=threading.Event()
         self.config=(0,"Left")
@@ -377,12 +404,12 @@ class Sweep:
                         # Require a deliberate hold, not a quick Tab tap.
                         if not self.active and then-held_since<.18:
                             self.stop.wait(.04);continue
-                        if not self.active:self.sweep_id+=1;self.active=True;last_board=0.
+                        if not self.active:self.sweep_id+=1;self.active=True;last_board=0.;self.captured=0;self.dropped=0
                         hwnd,x,y,w,h,mx,my=snap
                         self.last_hwnd=hwnd
                         pos=(hwnd,mx,my,epoch)
                         changed=last is None or pos[0]!=last[0] or pos[3]!=last[3] or abs(mx-last[1])+abs(my-last[2])>=4
-                        board_due=last_board==0 or then-last_board>=.55
+                        board_due=last_board==0 or then-last_board>=.35
                         # Manual hover OCR only in the approximate vehicle column, or if
                         # the user is moving across the scoreboard. Board reads require no hover.
                         nx=(mx-x)/w
@@ -392,8 +419,10 @@ class Sweep:
                             img=ss.grab({"left":x,"top":y,"width":w,"height":h})
                             # Discard if focus or Tab changed mid-capture.
                             if u.GetForegroundWindow()==hwnd and (u.GetAsyncKeyState(9)&0x8000) and epoch==self.config[0]:
-                                gray=Image.frombytes("RGB",img.size,img.bgra,"raw","BGRX").convert("L")
+                                rgb=Image.frombytes("RGB",img.size,img.bgra,"raw","BGRX")
+                                gray=rgb.convert("L")
                                 if gray.width*gray.height>4_000_000:gray.thumbnail((2560,1600),Image.Resampling.BICUBIC)
+                                gray.info["ocr_variant"]=self.captured%3
                                 self.submit(epoch,gray,((mx-x)/w,(my-y)/h),self.sweep_id, 0 if board_due else None,hover);last=pos;last_time=then
                                 if board_due:last_board=then
                     else:last=None;held_since=None;self.active=False
@@ -411,7 +440,7 @@ class Sweep:
                     if epoch==self.config[0]:
                         if board_side is not None:
                             board=ocr.read_board(gray,board_side)
-                            self.results.put((epoch,"board",board,None,sweep_id))
+                            self.results.put((epoch,"board",board,ocr.last_stats,sweep_id))
                         if hover:
                             reason,value,anchor=ocr.read_image(gray,cursor)
                             self.results.put((epoch,reason,value,anchor,sweep_id))
@@ -495,7 +524,7 @@ class ResultOverlay(QWidget):
         self.setAttribute(Qt.WA_ShowWithoutActivating,True)
         self.setAttribute(Qt.WA_TranslucentBackground,True)
         self.setAttribute(Qt.WA_TransparentForMouseEvents,True)
-        self.setFixedSize(364,96)
+        self.setFixedSize(420,138)
         self.location=None
         layout=QVBoxLayout(self);layout.setContentsMargins(15,9,15,9);layout.setSpacing(2)
         self.title=QLabel("WAITING");self.title.setAlignment(Qt.AlignCenter);layout.addWidget(self.title)
@@ -526,6 +555,27 @@ class ResultOverlay(QWidget):
         p=QPainter(self);p.setRenderHint(QPainter.Antialiasing,True)
         p.setPen(Qt.NoPen);p.setBrush(QColor(19,22,25,232));p.drawRoundedRect(QRectF(0,0,self.width(),self.height()),10,10);p.end()
 
+class ReadyOverlay(ResultOverlay):
+    """Brief nonactivating launch acknowledgement, independent of scan results."""
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("WT BR ready")
+        self.setFixedSize(300,65)
+        self.count.hide()
+        self.set_result("BR SCANNER READY","Hold Tab to scan","","#acd0b4")
+        self.title.setStyleSheet("color:#acd0b4;background:transparent;font-family:Segoe UI;font-weight:650;font-size:16px;")
+    def show_at(self,location):
+        primary=QApplication.primaryScreen()
+        others=[x for x in QApplication.screens() if x!=primary]
+        target=primary if location=="main" else next((x for x in others if x.geometry().height()>x.geometry().width()),others[0] if others else primary)
+        g=target.availableGeometry()
+        self.move(g.right()-self.width()-18,g.y()+18)
+        try:
+            hwnd=int(self.winId())
+            u.SetWindowLongW(hwnd,-20,u.GetWindowLongW(hwnd,-20)|0x08000000|0x20|0x80)
+        except Exception:pass
+        self.show()
+
 class Monitor(QWidget):
     def __init__(self):
         super().__init__()
@@ -535,7 +585,8 @@ class Monitor(QWidget):
         self.setAttribute(Qt.WA_ShowWithoutActivating,True)
         self.setStyleSheet('QWidget{background:#17191a;color:#eee;font-family:"Segoe UI";font-size:13px;} QLabel{background:transparent;} QComboBox,QPushButton{background:#252829;border:1px solid #45494a;border-radius:6px;padding:7px;}')
         self.setFixedSize(390,145)
-        self.overlay=ScanOverlay();self.result_popup=ResultOverlay()
+        self.overlay=ScanOverlay();self.result_popup=ResultOverlay();self.ready_popup=ReadyOverlay()
+        self.ready_timer=QTimer(self);self.ready_timer.setSingleShot(True);self.ready_timer.timeout.connect(self.ready_popup.hide)
         self.v=QVBoxLayout(self);self.v.setContentsMargins(15,9,15,9);self.v.setSpacing(4)
         self.big=QLabel("WAITING");self.big.setStyleSheet("font-size:22px;font-weight:700;color:#e3e3df;");self.v.addWidget(self.big)
         self.seen=QLabel("Team average: —");self.seen.setWordWrap(True);self.seen.setStyleSheet("color:#a7adac;font-size:12px");self.v.addWidget(self.seen)
@@ -564,8 +615,8 @@ class Monitor(QWidget):
         r=QHBoxLayout();reset=QPushButton("Reset match");reset.clicked.connect(self.reset);r.addWidget(reset)
         cv.addLayout(r)
         close=QPushButton("Hide settings");close.clicked.connect(lambda:self.settings(False));cv.addWidget(close);self.v.addWidget(self.controls);self.controls.hide()
-        self.observed=[];self.rows=RowRatings();self.row_sweep=0;self.epoch=0;self.own_next=False;self.last_telemetry=0.;self.generation=None;self.invalid_since=None;self.sweep=Sweep();self.sweep.start();self.telex=concurrent.futures.ThreadPoolExecutor(max_workers=1);self.tjob=None;self.scan_count=0;self.read_count=0;self.settings_open=False;self.has_result=False;self.has_scanned=False;self.ui_sweep=0;self.spoken_sweep=0;self.debug_until=0.;self.sweep_reads=0;self.board_skipped=0;self.best_board=[];self.board_frames=[];self.board_seen=0
-        self.catalog=Catalog();self.own_type=None;self.own_br=None;self.own_reliable=False;self.last_telemetry_ok=0.
+        self.observed=[];self.rows=RowRatings();self.row_sweep=0;self.epoch=0;self.own_next=False;self.last_telemetry=0.;self.generation=None;self.invalid_since=None;self.sweep=Sweep();self.sweep.start();self.telex=concurrent.futures.ThreadPoolExecutor(max_workers=1);self.tjob=None;self.scan_count=0;self.read_count=0;self.settings_open=False;self.has_result=False;self.has_scanned=False;self.ui_sweep=0;self.spoken_sweep=0;self.debug_until=0.;self.sweep_reads=0;self.board_skipped=0;self.frame_stats=[];self.finish_since=0.;self.skip_details={};self.best_board=[];self.board_frames=[];self.board_seen=0
+        self.catalog=Catalog();self.own_type=None;self.own_br=None;self.own_reliable=False;self.own_options=set();self.verdict_key="unknown";self.solver_diagnostics={};self.last_telemetry_ok=0.
         self.tray=QSystemTrayIcon(QIcon(str(ROOT/"app.ico")),self)
         self.tray.setToolTip("WT BR Monitor | "+PROFILES[self.voice.currentData()][0])
         menu=QMenu();menu.addAction("Settings",lambda:self.settings(True))
@@ -574,6 +625,12 @@ class Monitor(QWidget):
         menu.addAction("Reset match",self.reset);menu.addAction("Quit",self.quit)
         self.tray.setContextMenu(menu);self.tray.activated.connect(lambda why:self.settings(True) if why==QSystemTrayIcon.DoubleClick else None);self.tray.show()
         self.timer=QTimer(self);self.timer.timeout.connect(self.tick);self.timer.start(65);self.update_result()
+    def ready(self):
+        # A normal launch uses the existing profile, engine and display.
+        # Only the explicit tray settings action opens the settings window.
+        self.settings(False)
+        self.ready_popup.show_at("main" if self.result_display.currentData()=="main" else "second")
+        self.ready_timer.start(2500)
     def choose_voice(self,profile):
         idx=self.voice.findData(profile)
         if idx>=0:self.voice.setCurrentIndex(idx)
@@ -603,7 +660,7 @@ class Monitor(QWidget):
         except Exception:pass
         self.show()
     def settings(self,show):
-        self.settings_open=show;self.controls.setVisible(show);self.setFixedSize(450 if show else 390,470 if show else 145)
+        self.settings_open=show;self.controls.setVisible(show);self.setFixedSize(450 if show else 390,500 if show else 145)
         if show:
             hwnd=int(self.winId())
             try:u.SetWindowLongW(hwnd,-20,u.GetWindowLongW(hwnd,-20)&~0x08000000)
@@ -617,46 +674,67 @@ class Monitor(QWidget):
         if typ==self.own_type:return
         self.own_type=typ
         veh=self.catalog.by_id.get(typ)
-        self.own_br=veh["tick"] if veh and not veh["variable"] else None
+        self.own_options=set(range(veh["tick"],veh.get("max_tick",veh["tick"])+1)) if veh else set()
+        self.own_br=next(iter(self.own_options)) if len(self.own_options)==1 else None
         self.own_reliable=self.own_br is not None
         if self.own_reliable:
             self.own_label.setText(br_str(self.own_br)+"  •  8111")
         elif veh and veh["variable"]:
-            self.own_label.setText("Custom BR not exposed")
+            self.own_label.setText(f"{br_str(min(self.own_options))}-{br_str(max(self.own_options))} (custom)")
         else:self.own_label.setText("Aircraft BR unavailable")
-        if self.board_frames:
-            self.best_board,self.board_seen=consensus_board(self.board_frames,self.own_br,self.catalog)
-            self.board_skipped=max(0,self.board_seen-len(self.best_board))
-            self.observed=[v[1] for v in self.best_board]
         self.update_result()
     def clear_own(self):
-        self.own_type=None;self.own_br=None;self.own_reliable=False
+        self.own_type=None;self.own_br=None;self.own_reliable=False;self.own_options=set()
         self.own_label.setText("Waiting for aircraft")
     def reset(self):
-        self.epoch+=1;self.sweep.reset(self.epoch,"Left");self.scan_count=0;self.read_count=0;self.observed.clear();self.rows=RowRatings();self.row_sweep=0;self.own_next=False;self.has_result=False;self.has_scanned=False;self.ui_sweep=self.sweep.sweep_id;self.spoken_sweep=self.ui_sweep;self.debug_until=0.;self.sweep_reads=0;self.board_skipped=0;self.best_board=[];self.board_frames=[];self.board_seen=0;self.status.setText("Hold Tab to scan the aircraft list.");self.update_result()
+        self.epoch+=1;self.sweep.reset(self.epoch,"Left");self.scan_count=0;self.read_count=0;self.observed.clear();self.rows=RowRatings();self.row_sweep=0;self.own_next=False;self.has_result=False;self.has_scanned=False;self.ui_sweep=self.sweep.sweep_id;self.spoken_sweep=self.ui_sweep;self.debug_until=0.;self.sweep_reads=0;self.board_skipped=0;self.frame_stats=[];self.finish_since=0.;self.skip_details={};self.best_board=[];self.board_frames=[];self.board_seen=0;self.status.setText("Hold Tab to scan the aircraft list.");self.update_result()
         self.result_popup.hide()
         if not self.settings_open:self.hide()
     def update_result(self):
-        own=self.own_br;b=bracket(own,self.observed,simultaneous_counts(self.board_frames,self.best_board))
-        self.has_result=bool(self.observed)
-        self.big.setText("OWN BR UNAVAILABLE" if not self.own_reliable and self.has_scanned else tier_text(own,b) if self.has_result else "TIER UNKNOWN" if self.has_scanned else "WAITING")
-        color="#f0b18c" if b and own is not None and b[0]>own else "#acd0b4" if b and b[0]==b[1]==own else "#e3e3df"
+        evidence=stable_evidence(self.board_frames,self.catalog)
+        own_options=self.own_options
+        pairs,method=solve(own_options,evidence,AIR_RB_CEILING)
+        possible_deltas=sorted({top-own for own,top in pairs})
+        delta=range_bounds(possible_deltas)
+        top=range_bounds(t for _,t in pairs)
+        self.has_result=bool(evidence)
+        self.verdict_key=voice_key(0,delta,bool(pairs) and bool(evidence))
+        if not self.has_scanned:title="WAITING"
+        elif not own_options:title="OWN BR UNAVAILABLE"
+        elif not evidence:title="NOT ENOUGH BR DATA"
+        elif not pairs:title="CHECK BR - RESCAN"
+        else:title=tier_text(0,delta)
+        self.big.setText(title)
+        color="#f0b18c" if delta and delta[0]>0 else "#acd0b4" if delta==(0,0) else "#e3e3df"
         self.big.setStyleSheet("font-size:22px;font-weight:700;color:"+color+";")
-        combined=RowRatings()
-        for kind,tick,anchor,_ in self.best_board:
-            if kind=="fixed":combined.add(anchor,tick)
-        for side,y,h,votes in self.rows.rows:
-            v=max(votes,key=votes.get)
-            combined.add((side,y,h),v)
-        avg=combined.average();count=len(combined.values())
-        count_text=f"{count}/{self.board_seen} verified"
-        if self.board_skipped:count_text+=f"  |  {self.board_skipped} skipped"
-        if avg is not None:count_text+=f"  |  Avg {avg:.2f}"
-        bounds_text="Inconsistent" if b is None and self.has_result and own is not None else "-" if b is None or not self.has_result else (br_str(b[0]) if b[0]==b[1] else f"{br_str(b[0])}-{br_str(b[1])}")
-        own_text=br_str(own) if own is not None else "Unknown"
-        details=f"Your BR {own_text}  |  Match max {bounds_text}"
+        # Custom/ambiguous domains constrain the ceiling, but are never
+        # represented as an individually verified exact aircraft rating.
+        seen=max(self.board_seen,len(evidence))
+        fixed=sum(len(opts)==1 and kind=="fixed" for _,opts,_,kind in evidence)
+        custom=sum(kind=="custom" for _,_,_,kind in evidence)
+        ambiguous=sum(kind=="ambiguous" for _,_,_,kind in evidence)
+        skipped=max(0,seen-len(evidence))
+        count_text=f"{len(evidence)} used / {seen} detected  |  {fixed} exact"
+        if skipped:count_text+=f"  |  {skipped} unresolved"
+        reasons=[]
+        if custom:reasons.append(f"Custom BR ranges: {custom}")
+        if ambiguous:reasons.append(f"Variants: {ambiguous}")
+        if reasons:count_text+="\n"+"  |  ".join(reasons)
+        def fmt(b):
+            if not b:return "-"
+            return br_str(b[0]) if b[0]==b[1] else f"{br_str(b[0])}-{br_str(b[1])}"
+        own_text=fmt(range_bounds(own_options))
+        seen_max=constrained_observed_max(own_options,evidence,pairs,method) if evidence else None
+        # The highest certain observed BR is not necessarily the lobby ceiling.
+        seen_text=fmt(seen_max)
+        details=f"You {own_text}  |  Seen max {seen_text}  |  Match {fmt(top)}"
+        if method=="possible_squad":count_text+="\nPossible low-BR squad member"
+        elif method=="cap_conflict":count_text+="\nProvisional: top-player limit inconsistent"
+        elif method=="high_conflict":count_text+="\nAircraft above expected BR spread"
+        if len(possible_deltas)>1 and 0 in possible_deltas:details+=" (downtier possible)"
         self.seen.setText(count_text);self.debug.setText(details)
-        self.result_popup.set_result(self.big.text(),details,count_text,color)
+        self.result_popup.set_result(title,details,count_text,color)
+        self.solver_diagnostics={"own_candidates":sorted(own_options),"ceiling_candidates":sorted({t for _,t in pairs}),"delta_candidates":possible_deltas,"used":len(evidence),"exact":fixed,"custom_ranges":custom,"ambiguous_ranges":ambiguous,"unresolved":skipped,"method":method,"observed_max":list(seen_max) if seen_max else [],"evidence":rating_diagnostics(evidence)}
     def tick(self):
         now=time.monotonic()
         if self.tjob and self.tjob.done():
@@ -683,20 +761,21 @@ class Monitor(QWidget):
             self.last_telemetry=now;self.tjob=self.telex.submit(telemetry)
         if self.sweep.sweep_id>self.ui_sweep:
             self.debug_until=0.;self.ui_sweep=self.sweep.sweep_id;self.row_sweep=self.ui_sweep
-            self.rows=RowRatings();self.has_scanned=True;self.sweep_reads=0;self.board_skipped=0;self.best_board=[];self.board_frames=[];self.board_seen=0;self.observed.clear()
+            self.rows=RowRatings();self.has_scanned=True;self.sweep_reads=0;self.board_skipped=0;self.frame_stats=[];self.finish_since=0.;self.skip_details={};self.best_board=[];self.board_frames=[];self.board_seen=0;self.observed.clear()
         while True:
             try:epoch,reason,val,anchor,sweep_id=self.sweep.results.get_nowait()
             except queue.Empty:break
             if epoch!=self.epoch:continue
             if reason=="board":
+                if sweep_id==self.ui_sweep:
+                    if anchor:self.frame_stats=(self.frame_stats+[anchor])[-16:]
+                    self.finish_since=0.
                 if sweep_id==self.ui_sweep and val:
                     self.board_frames.append(val)
                     # Bound stored data to current sweep; only vehicle names and
                     # ratings, never player names or screenshots.
-                    self.board_frames=self.board_frames[-8:]
-                    self.best_board,self.board_seen=consensus_board(self.board_frames,self.own_br,self.catalog)
-                    self.board_skipped=max(0,self.board_seen-len(self.best_board))
-                    self.observed=[v[1] for v in self.best_board]
+                    self.board_frames=self.board_frames[-12:]
+                    self.board_seen=max(map(len,self.board_frames),default=0)
                     self.update_result()
                 continue
             if reason.endswith("error"):self.status.setText("Scanner error: "+reason)
@@ -711,13 +790,20 @@ class Monitor(QWidget):
         else:self.overlay.finish()
         # The result itself remains audio-only.
         # Announce exactly once after each deliberate held-Tab sweep.
-        if self.has_scanned and self.ui_sweep>self.spoken_sweep and not self.sweep.active and pending==0:
+        finished=not self.sweep.active and pending==0 and self.sweep.results.empty()
+        if not finished:self.finish_since=0.
+        elif not self.finish_since:self.finish_since=now
+        if self.has_scanned and self.ui_sweep>self.spoken_sweep and finished and now-self.finish_since>=.10 and (self.own_options or not self.board_frames or now-self.finish_since>=1.8):
             self.spoken_sweep=self.ui_sweep
-            key=voice_key(self.own_br,bracket(self.own_br,self.observed,simultaneous_counts(self.board_frames,self.best_board)),self.own_reliable and any(v[0]=="fixed" for v in self.best_board))
+            self.update_result();key=self.verdict_key
             try:speak_tier(key)
             except Exception:self.status.setText("Voice playback unavailable")
             self.debug_until=time.monotonic()+5.
-            try:(STATE/"consensus-diagnostics.json").write_text(json.dumps({"time":time.time(),"frames":len(self.board_frames),"seen":self.board_seen,"verified":len(self.best_board),"skipped":self.board_skipped,"voice":key}),encoding="utf-8")
+            try:
+                payload={"time":time.time(),"frames":len(self.frame_stats),"nonempty_frames":len(self.board_frames),"seen":max(self.board_seen,self.solver_diagnostics.get("used",0)),"verified":self.solver_diagnostics.get("exact",0),"skipped":self.solver_diagnostics.get("unresolved",0),"dropped_frames":self.sweep.dropped,"frame_stats":self.frame_stats,"voice":key,"solver":self.solver_diagnostics}
+                for file,data in (("consensus-diagnostics.json",payload),("board-diagnostics.json",max(self.frame_stats,key=lambda f:f.get("matched_rows",0),default={}))):
+                    target=STATE/file;temp=target.with_suffix(".tmp")
+                    temp.write_text(json.dumps(data),encoding="utf-8");temp.replace(target)
             except OSError:pass
             self.update_result()
         mode=self.result_display.currentData()
@@ -727,7 +813,7 @@ class Monitor(QWidget):
         else:self.result_popup.hide()
         if not self.settings_open and self.isVisible():self.hide()
     def quit(self):
-        self.timer.stop();self.overlay.cancel();self.result_popup.hide();self.sweep.close();self.telex.shutdown(wait=False,cancel_futures=True);self.tray.hide();QApplication.quit()
+        self.timer.stop();self.ready_timer.stop();self.ready_popup.hide();self.overlay.cancel();self.result_popup.hide();self.sweep.close();self.telex.shutdown(wait=False,cancel_futures=True);self.tray.hide();QApplication.quit()
     def closeEvent(self,event):
         self.settings_open=False;self.controls.hide();self.hide();event.ignore()
 def main():
@@ -736,6 +822,7 @@ def main():
     if others:
         target=next((x for x in others if x.geometry().height()>x.geometry().width()),others[0]);g=target.availableGeometry()
         win.move(g.x()+18,g.y()+18)
-    if "--background" not in sys.argv:win.settings(True)
+    if "--settings" in sys.argv:win.settings(True)
+    else:QTimer.singleShot(100,win.ready)
     return app.exec()
 if __name__=="__main__":sys.exit(main())

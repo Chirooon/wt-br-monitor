@@ -9,7 +9,7 @@ from voice_profiles import PROFILES,ENGINES,load_profile,load_engine
 GAIN=.1  # -20 dB relative to each other app's own current volume
 FADE_DOWN=.30
 FADE_UP=.45
-KEYS={"down","up03","up07","up10","min03","min07","unknown"}
+KEYS={"down","up03","up07","up10","min03","min07","range03","range07","range10","unknown"}
 def snapshot():
     return AudioUtilities.GetAllSessions()
 def save_ledger(path,rows):

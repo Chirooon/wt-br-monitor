@@ -1,14 +1,14 @@
 Unicode true
 Name "WT BR Monitor"
-OutFile "dist\WT-BR-Monitor-1.0.1-Setup.exe"
+OutFile "dist\WT-BR-Monitor-1.1.0-Setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\WT BR Monitor"
 RequestExecutionLevel user
 Icon "app.ico"
 UninstallIcon "app.ico"
-VIProductVersion "1.0.1.0"
+VIProductVersion "1.1.0.0"
 VIAddVersionKey "ProductName" "WT BR Monitor"
 VIAddVersionKey "FileDescription" "WT BR Monitor Setup"
-VIAddVersionKey "FileVersion" "1.0.1"
+VIAddVersionKey "FileVersion" "1.1.0"
 VIAddVersionKey "LegalCopyright" "WT BR Monitor contributors"
 !include "MUI2.nsh"
 !include "nsDialogs.nsh"
@@ -55,7 +55,7 @@ Function .onInit
 FunctionEnd
 
 Function VoicePage
-  !insertmacro MUI_HEADER_TEXT "Choose your voice" "Hear a sample before deciding. You can change this anytime."
+  !insertmacro MUI_HEADER_TEXT "Choose your voice" "Hear a sample. Existing choices are kept on updates."
   InitPluginsDir
   SetOutPath "$PLUGINSDIR"
   File /oname=control.wav "voice-kokoro\control\up07.wav"
@@ -157,14 +157,16 @@ Section "Install"
   File /r "dist\WTBRMonitor\*"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   CreateDirectory "$LOCALAPPDATA\WT BR Monitor App"
+  IfFileExists "$LOCALAPPDATA\WT BR Monitor App\voice-settings.json" keep_settings
   FileOpen $0 "$LOCALAPPDATA\WT BR Monitor App\voice-settings.json" w
   FileWrite $0 '{$\"profile$\":$\"$VoiceProfile$\",$\"engine$\":$\"natural$\",$\"display$\":$\"second$\"}'
   FileClose $0
+  keep_settings:
   CreateDirectory "$SMPROGRAMS\WT BR Monitor"
   CreateShortcut "$SMPROGRAMS\WT BR Monitor\WT BR Monitor.lnk" "$INSTDIR\WTBRMonitor.exe"
   CreateShortcut "$SMPROGRAMS\WT BR Monitor\Uninstall.lnk" "$INSTDIR\Uninstall.exe"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\WTBRMonitor" "DisplayName" "WT BR Monitor"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\WTBRMonitor" "DisplayVersion" "1.0.1"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\WTBRMonitor" "DisplayVersion" "1.1.0"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\WTBRMonitor" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\WTBRMonitor" "DisplayIcon" "$INSTDIR\WTBRMonitor.exe"
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\WTBRMonitor" "NoModify" 1
