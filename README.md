@@ -6,7 +6,7 @@ You can work out the match BR yourself by checking aircraft on the scoreboard. I
 
 ## Download
 
-[Download WT BR Monitor 1.1.0 for Windows](https://github.com/Chirooon/wt-br-monitor/releases/latest)
+[Download WT BR Monitor 1.1.1 for Windows](https://github.com/Chirooon/wt-br-monitor/releases/latest)
 
 Grab the setup EXE, pick a voice and you're good to go. No Python installation or admin rights needed. The installer is unsigned; the release includes a SHA-256 checksum so you can verify the file.
 
@@ -23,6 +23,14 @@ Grab the setup EXE, pick a voice and you're good to go. No Python installation o
 ![Sample result card](docs/result.png)
 
 Double-click the tray icon to change your voice or result display. You can use the second monitor, a small overlay, or just the voice. The installer includes previews of all five voices, from a radio copilot to a very reassuring ASMR voice for when the matchmaker isn't on your side.
+
+## What changed in 1.1.1
+
+- Fixed an issue where announcements could become much quieter after restarting War Thunder while BR Monitor stayed open.
+- The voice now has its own Windows audio session and resets its own volume before every announcement. Game audio still fades down and back up smoothly.
+- No changes to the voices or how BR is calculated.
+
+See the [changelog](CHANGELOG.md) for previous changes.
 
 ## What changed in 1.1.0
 
@@ -44,7 +52,7 @@ No game memory access, client modification, simulated game inputs, hidden contac
 
 ## Source
 
-Windows x64, Python 3.12. Install dependencies with `python -m pip install -r requirements.txt`, then run `python launcher.py`. Use `python test_matchmaking.py` and `python test_reliability.py` to run the regression tests. `build.ps1` builds the portable app and, if NSIS is installed, the installer. See [Third-party notices](THIRD-PARTY-NOTICES.md) for licenses and source information. Shared Qt libraries are replaceable.
+Windows x64, Python 3.12. Install dependencies with `python -m pip install -r requirements.txt`, then run `python launcher.py`. Use `python test_matchmaking.py` and `python test_reliability.py` to run the regression tests. Run `python test_voice_output.py --device` to check the isolated audio session with a silent test clip. `build.ps1` builds the portable app and, if NSIS is installed, the installer. See [Third-party notices](THIRD-PARTY-NOTICES.md) for licenses and source information. Shared Qt libraries are replaceable.
 
 Aircraft BRs and custom ranges come from the [official aircraft list](https://wiki.warthunder.com/aviation?v=l), snapshot January 1, 2027. See also [matchmaking](https://wiki.warthunder.com/mechanics/matchmaking). War Thunder is a trademark of its owner.
 

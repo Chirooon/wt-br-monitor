@@ -2,9 +2,10 @@
 Never touches microphone, system master volume, or non-default render devices.
 """
 from pathlib import Path
-import sys,os,time,json,subprocess,wave,winsound,psutil,random
+import sys,os,time,json,subprocess,wave,psutil,random,ctypes
 from runtime_paths import ROOT,STATE,helper_args
 from pycaw.pycaw import AudioUtilities
+from voice_output import VoiceOutput,SESSION_TAG
 from voice_profiles import PROFILES,ENGINES,load_profile,load_engine
 GAIN=.1  # -20 dB relative to each other app's own current volume
 FADE_DOWN=.30
@@ -82,6 +83,7 @@ def duck_new(rows,sessions,skip,ledger=None,duration=FADE_DOWN):
         try:
             pid=s.ProcessId
             if pid in skip or pid==0 or int(s.State)!=1 or s.InstanceIdentifier in known:continue
+            if SESSION_TAG in s.Identifier.casefold():continue
             vol=s.SimpleAudioVolume;old=vol.GetMasterVolume()
             if vol.GetMute() or old<=.001:continue
             target=old*GAIN
@@ -121,28 +123,62 @@ def play(key,parent):
     if key not in KEYS or not path.is_file():return
     with wave.open(str(path),"rb") as f:duration=f.getnframes()/f.getframerate()
     if not .25<duration<6.5:return
+    play_isolated(path,parent,duration)
+
+def play_isolated(path,parent,duration):
+    # Prevent a freshly restarted scanner from fighting a still-restoring announcer.
+    k=ctypes.windll.kernel32
+    k.CreateMutexW.restype=ctypes.c_void_p
+    k.CreateMutexW.argtypes=[ctypes.c_void_p,ctypes.c_int,ctypes.c_wchar_p]
+    k.WaitForSingleObject.argtypes=[ctypes.c_void_p,ctypes.c_uint32]
+    k.ReleaseMutex.argtypes=[ctypes.c_void_p]
+    k.CloseHandle.argtypes=[ctypes.c_void_p]
+    mutex=k.CreateMutexW(None,False,"Local\\WTBRMonitorVoiceExclusive-v2")
+    if not mutex:return
+    locked=k.WaitForSingleObject(mutex,1500) in (0,0x80)
+    if not locked:
+        k.CloseHandle(mutex);return
+    output=None
     pid=os.getpid();ledger=STATE/f"duck-session-{pid}.json"
-    # If an earlier helper was killed, restore its recorded sessions first.
-    for stale in STATE.glob("duck-session-*.json"):
-        try:
-            owner=int(stale.stem.rsplit("-",1)[1])
-            if not psutil.pid_exists(owner):restore_ledger(stale);stale.unlink(missing_ok=True)
-        except Exception:pass
-    rows=[];save_ledger(ledger,rows)
-    subprocess.Popen(helper_args("--guard",str(ledger),str(pid)),creationflags=subprocess.CREATE_NO_WINDOW)
+    rows=[]
     try:
+        # Initialize the dedicated stream before lowering other applications.
+        try:output=VoiceOutput(path)
+        except Exception:
+            time.sleep(.15)
+            output=VoiceOutput(path)
+        for stale in STATE.glob("duck-session-*.json"):
+            try:
+                owner=int(stale.stem.rsplit("-",1)[1])
+                if not psutil.pid_exists(owner):restore_ledger(stale);stale.unlink(missing_ok=True)
+            except Exception:pass
+        save_ledger(ledger,rows)
+        subprocess.Popen(helper_args("--guard",str(ledger),str(pid)),creationflags=subprocess.CREATE_NO_WINDOW)
         skip={pid,parent}
         duck_new(rows,snapshot(),skip,ledger)
-        winsound.PlaySound(str(path),winsound.SND_FILENAME|winsound.SND_ASYNC|winsound.SND_NODEFAULT)
-        finish=time.monotonic()+duration+.07
-        while time.monotonic()<finish:
-            time.sleep(min(.12,max(.01,finish-time.monotonic())))
-            if time.monotonic()<finish:duck_new(rows,snapshot(),skip,ledger,duration=.12)
+        output.start()
+        deadline=time.monotonic()+duration+1.5
+        next_duck=time.monotonic()+.12
+        while time.monotonic()<deadline and output.pump():
+            now=time.monotonic()
+            if now>=next_duck:
+                duck_new(rows,snapshot(),skip,ledger,duration=.12)
+                next_duck=time.monotonic()+.12
+            time.sleep(.018)
+    except Exception as exc:
+        # Only technical diagnostics, never the chosen announcement or user data.
+        try:(STATE/"voice-output-error.txt").write_text(f"{type(exc).__name__}: {exc}",encoding="utf-8")
+        except OSError:pass
     finally:
-        try:fade_restore(rows,ledger=ledger)
-        finally:
-            restore_rows(rows)
+        try:
+            if output:output.close()
+            if rows:
+                try:fade_restore(rows,ledger=ledger)
+                finally:restore_rows(rows)
             ledger.unlink(missing_ok=True)
+        finally:
+            k.ReleaseMutex(mutex);k.CloseHandle(mutex)
+
 if __name__=="__main__":
     if len(sys.argv)==4 and sys.argv[1]=="--guard":
         path=Path(sys.argv[2]).resolve()

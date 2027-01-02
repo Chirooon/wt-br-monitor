@@ -31,9 +31,17 @@ def run():
                     _,p=select_voice(key,profile=profile,engine="natural")
                     assert p is not None, (profile,key)
                     with wave.open(str(p),"rb") as f:assert .25<f.getnframes()/f.getframerate()<6.5
+            from voice_output import VoiceOutput,SESSION_TAG
+            _,p=select_voice("up07",profile="control",engine="natural")
+            with wave.open(str(p),"rb") as f:assert f.getsampwidth()==2
+            voice=VoiceOutput(p)
+            try:
+                assert SESSION_TAG in voice.control.GetSessionIdentifier().casefold()
+                assert abs(voice.volume.GetMasterVolume()-1.)<.001 and not voice.volume.GetMute()
+            finally:voice.close()
             o=b.OCR();o.warm();o.close()
             bar=b.ScanOverlay();result_overlay=b.ResultOverlay()
-            result={"ok":True,"catalog":len(cat.by_id),"voice_profiles":len(PROFILES),"ocr":"ready","qt":"ready"}
+            result={"ok":True,"catalog":len(cat.by_id),"voice_profiles":len(PROFILES),"ocr":"ready","qt":"ready","voice_output":"isolated"}
         except BaseException as e:result={"ok":False,"error":repr(e)}
         report.write_text(json.dumps(result),encoding="utf-8")
         return 0 if result["ok"] else 1
